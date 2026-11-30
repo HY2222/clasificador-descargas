@@ -1,4 +1,4 @@
-// Lanzador del clasificador. Existe solo para que macOS pida/guarde el permiso de Descargas
+// Lanzador del clasificador. Existe solo para que macOS pida/guarde el permiso de acceso a la carpeta
 // para "Clasificador" (y no para todo Python). Arranca clasificador.py de su misma carpeta y espera.
 #include <libgen.h>
 #include <limits.h>

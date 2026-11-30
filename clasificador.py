@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
-"""Clasificador de Descargas.
+"""Clasificador de archivos.
 
-Vigila ~/Downloads, lee cada archivo nuevo EN ESTE MAC, pide a una IA local (Ollama)
-una propuesta de carpeta y te pregunta antes de mover nada.
+Vigila una carpeta (por defecto ~/Downloads), lee cada archivo nuevo EN ESTE MAC, pide a una IA local (Ollama)
+una propuesta de subcarpeta y te pregunta antes de mover nada.
 
 Nada sale de tu ordenador: la única conexión es a Ollama en 127.0.0.1 (tu propio Mac).
 
 Uso:
-  python3 clasificador.py            -> revisa Descargas una vez (lo lanza macOS solo)
+  python3 clasificador.py            -> revisa la carpeta una vez (lo lanza macOS solo)
   python3 clasificador.py deshacer   -> deshace el último movimiento
   python3 clasificador.py contexto   -> cambia la descripción de tus carpetas
-  python3 clasificador.py ordenar    -> te ayuda a ordenar también lo que ya estaba suelto en Descargas
+  python3 clasificador.py ordenar    -> te ayuda a ordenar también lo que ya estaba suelto en la carpeta
 """
 import base64
 import json
@@ -28,13 +28,14 @@ from pathlib import Path
 # ---------- Configuración ----------
 MODELO = "gemma3:4b"
 DIAS_TEMPORAL = 7
-DESCARGAS = Path(os.environ.get("CLASIFICADOR_DESCARGAS", str(Path.home() / "Downloads")))
+# La carpeta vigilada la elige instalar.sh (por defecto, Descargas)
+CARPETA = Path(os.environ.get("CLASIFICADOR_CARPETA", str(Path.home() / "Downloads"))).expanduser()
 TEMPORALES = "_Temporales"
 DATOS = Path(__file__).resolve().parent / "datos"
 OLLAMA = "http://127.0.0.1:11434/api/chat"  # solo local, nunca internet
 MAX_TEXTO = 3000  # caracteres del documento que se le pasan a la IA
 MAX_EJEMPLOS = 40  # decisiones tuyas que recuerda para aprender
-TITULO = "Clasificador de Descargas"
+TITULO = "Clasificador de archivos"
 
 INCOMPLETOS = {".crdownload", ".download", ".part", ".partial", ".tmp", ".opdownload"}
 IMAGENES = {".jpg", ".jpeg", ".png", ".heic", ".gif", ".webp", ".tif", ".tiff", ".bmp"}
@@ -44,7 +45,7 @@ TEXTO_PLANO = {".txt", ".md", ".csv", ".json", ".xml", ".log", ".tex", ".ics", "
 ESTADO = DATOS / "estado.json"
 HISTORIAL = DATOS / "historial.jsonl"
 ORDENAR = DATOS / "ordenar_todo"  # aviso para que el clasificador en segundo plano ordene también lo antiguo
-SERVICIO = "local.clasificador-descargas"
+SERVICIO = "local.clasificador-archivos"
 
 
 # ---------- Estado (lo que recuerda entre ejecuciones) ----------
@@ -84,7 +85,7 @@ def clave(p):
 
 def archivos_sueltos():
     out = []
-    for p in DESCARGAS.iterdir():
+    for p in CARPETA.iterdir():
         if p.name.startswith(".") or not p.is_file() or p.suffix.lower() in INCOMPLETOS:
             continue
         # Firefox crea el archivo final vacío y descarga en "nombre.part" al lado
@@ -103,9 +104,9 @@ def terminados(archivos, espera=2.0):
 
 
 def carpetas():
-    """Subcarpetas de Descargas con unos cuantos nombres de lo que ya contienen."""
+    """Subcarpetas de la carpeta vigilada con unos cuantos nombres de lo que ya contienen."""
     out = {}
-    for d in sorted(DESCARGAS.iterdir()):
+    for d in sorted(CARPETA.iterdir()):
         if d.is_dir() and not d.name.startswith(".") and d.name != TEMPORALES and d.suffix != ".download":
             try:
                 nombres = sorted(x.name for x in d.iterdir() if not x.name.startswith("."))
@@ -342,7 +343,7 @@ def actualizar_carpetas(estado):
         if n not in actuales:  # la borraste o renombraste
             del info[n]
     for n in actuales:
-        d = DESCARGAS / n
+        d = CARPETA / n
         total = contar(d)
         i = info.get(n)
         if i is None:
@@ -375,7 +376,7 @@ def papelera(p):
 
 # ---------- Decisión con el usuario ----------
 SI, OTRAS, TEMPORAL, ELEGIR = "Sí, mover", "Otras opciones…", "Temporal (%d días)" % DIAS_TEMPORAL, "Elegir carpeta…"
-CREAR, DEJAR, PARAR = "➕ Crear carpeta nueva…", "⏸ Dejar en Descargas", "⏹ Parar por ahora"
+CREAR, DEJAR, PARAR = "➕ Crear carpeta nueva…", "⏸ Dejarlo donde está", "⏹ Parar por ahora"
 
 
 def decidir(nombre, prop, carps, progreso=""):
@@ -410,7 +411,7 @@ def decidir(nombre, prop, carps, progreso=""):
         return ("dejar", None)
     if elegida == CREAR:
         sugerida = prop["carpeta_nueva"] if prop else ""
-        n = nombre_carpeta_valido(pedir_texto("Nombre de la carpeta nueva (dentro de Descargas):", sugerida))
+        n = nombre_carpeta_valido(pedir_texto("Nombre de la carpeta nueva (dentro de «%s»):" % CARPETA.name, sugerida))
         return ("mover", n) if n else None
     return ("mover", elegida)
 
@@ -430,10 +431,10 @@ def procesar(p, estado, pospuestos, progreso=""):
     if tipo == "dejar":
         estado["ignorados"].append(clave(p))
     elif tipo == "temporal":
-        d = mover(p, DESCARGAS / TEMPORALES, "temporal")
+        d = mover(p, CARPETA / TEMPORALES, "temporal")
         estado["temporales"][d.name] = (datetime.now() + timedelta(days=DIAS_TEMPORAL)).isoformat(timespec="seconds")
     else:
-        mover(p, DESCARGAS / carpeta)
+        mover(p, CARPETA / carpeta)
         estado["ejemplos"].append({
             "archivo": p.name,
             "resumen": (prop or {}).get("resumen", ""),
@@ -448,7 +449,7 @@ def procesar(p, estado, pospuestos, progreso=""):
 
 def revisar_temporales(estado, ahora=None):
     ahora = ahora or datetime.now()
-    carpeta = DESCARGAS / TEMPORALES
+    carpeta = CARPETA / TEMPORALES
     for n in list(estado["temporales"]):
         if not (carpeta / n).exists():  # lo sacaste tú a mano: ya no es temporal
             del estado["temporales"][n]
@@ -471,8 +472,8 @@ def revisar_temporales(estado, ahora=None):
 
 # ---------- Programa principal ----------
 def ejecutar():
-    if not DESCARGAS.is_dir():
-        sys.exit("No encuentro la carpeta %s" % DESCARGAS)
+    if not CARPETA.is_dir():
+        sys.exit("No encuentro la carpeta %s" % CARPETA)
     estado = cargar_estado()
     sueltos = archivos_sueltos()
 
@@ -480,9 +481,9 @@ def ejecutar():
         estado["ignorados"] = [clave(p) for p in sueltos]
         estado["iniciado"] = True
         guardar_estado(estado)
-        dialogo("Clasificador activado ✅\n\nNo voy a tocar los %d archivos que ya hay en Descargas. "
-                "Solo te preguntaré por los que descargues a partir de ahora.\n\n"
-                "Ahora voy a mirar tus carpetas y te preguntaré qué guardas en cada una." % len(sueltos),
+        dialogo("Clasificador activado ✅\n\nNo voy a tocar los %d archivos que ya hay en «%s». "
+                "Solo te preguntaré por los que lleguen a partir de ahora.\n\n"
+                "Ahora voy a mirar tus carpetas y te preguntaré qué guardas en cada una." % (len(sueltos), CARPETA.name),
                 ["Vale"], "Vale")
         actualizar_carpetas(estado)
         return
@@ -493,7 +494,7 @@ def ejecutar():
     revisar_temporales(estado)
 
     pospuestos = set()
-    while True:  # vuelve a mirar por si llegan descargas mientras contestabas
+    while True:  # vuelve a mirar por si llegan archivos mientras contestabas
         if ORDENAR.exists():  # pediste ordenar también lo que ya había
             ORDENAR.unlink()
             estado["ignorados"] = []
@@ -515,12 +516,12 @@ def ejecutar():
 def pedir_ordenar():
     DATOS.mkdir(parents=True, exist_ok=True)
     ORDENAR.touch()
-    # lo lanza el servicio en segundo plano (que es quien tiene el permiso de Descargas)
+    # lo lanza el servicio en segundo plano (que es quien tiene el permiso de acceso)
     r = subprocess.run(["launchctl", "kickstart", "gui/%d/%s" % (os.getuid(), SERVICIO)], capture_output=True)
     if r.returncode not in (0, 37):  # 37 = ya se está ejecutando: recogerá el aviso igualmente
         ORDENAR.unlink()
         sys.exit("El clasificador no está activado. Ejecuta primero ./instalar.sh")
-    print("Hecho: en unos segundos empezarán a salir las ventanas para cada archivo suelto de Descargas.")
+    print("Hecho: en unos segundos empezarán a salir las ventanas para cada archivo suelto de la carpeta.")
 
 
 def deshacer():

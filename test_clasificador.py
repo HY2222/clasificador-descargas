@@ -1,4 +1,4 @@
-"""Pruebas con archivos falsos en una carpeta temporal. No toca tu Descargas real.
+"""Pruebas con archivos falsos en una carpeta temporal. No toca ninguna carpeta real.
 
 Ejecutar:  python3 test_clasificador.py
 """
@@ -13,7 +13,7 @@ from pathlib import Path
 from unittest import mock
 
 _TMP = Path(tempfile.mkdtemp())
-os.environ["CLASIFICADOR_DESCARGAS"] = str(_TMP / "Downloads")
+os.environ["CLASIFICADOR_CARPETA"] = str(_TMP / "Downloads")
 import clasificador as c  # noqa: E402
 
 
@@ -290,9 +290,9 @@ class TestContextoCarpetas(Base):
 
     def test_el_contexto_llega_a_la_ia(self):
         t = c.construir_prompt("a.pdf", "hola", False, {"Facturas": []},
-                               [], {"Facturas": {"contexto": "Facturas de la luz", "resumen": "PDFs de Iberdrola"}})
+                               [], {"Facturas": {"contexto": "Facturas de la luz", "resumen": "PDFs de la compañía eléctrica"}})
         self.assertIn("Lo que dice el usuario: Facturas de la luz", t)
-        self.assertIn("Lo que contiene: PDFs de Iberdrola", t)
+        self.assertIn("Lo que contiene: PDFs de la compañía eléctrica", t)
 
 
 class TestPiezas(Base):
